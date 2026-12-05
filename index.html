@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="読書メモ">
-  <meta name="app-version" content="v16">
+  <meta name="app-version" content="v17">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="icon" href="icons/icon-192.png">
@@ -71,7 +71,13 @@
           </label>
           <label class="field">
             <span>ページ</span>
-            <input id="fPage" name="page" inputmode="numeric" placeholder="例 123" enterkeyhint="next">
+            <span class="page-input">
+              <input id="fPage" name="page" inputmode="numeric" placeholder="例 123" enterkeyhint="next" autocomplete="off">
+              <span class="page-step">
+                <button type="button" data-step="1" tabindex="-1" aria-label="次のページ">▲</button>
+                <button type="button" data-step="-1" tabindex="-1" aria-label="前のページ">▼</button>
+              </span>
+            </span>
           </label>
         </div>
 

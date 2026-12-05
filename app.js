@@ -3,7 +3,7 @@
 // index.html と版がずれたら（古いキャッシュが混ざったとき）一度だけ読み直す。
 // 画面の部品が見つからずに途中で止まり、ボタンが効かなくなるのを防ぐ。
 // sw.js の VERSION と index.html の app-version も一緒に上げること。
-const APP_VERSION = 'v16';
+const APP_VERSION = 'v17';
 (() => {
   const meta = document.querySelector('meta[name="app-version"]');
   if (meta && meta.content === APP_VERSION) return;
@@ -544,13 +544,60 @@ function openBook(title) {
 }
 
 // ---------- 記録フォーム ----------
+// 保存したあともページは残す（同じページに続けて書く・▲▼で進めるため）
 function resetForm() {
   $('#fDate').value = today();
-  $('#fPage').value = '';
   $('#fMemo').value = '';
   $('#fTags').value = '';
-  LS.set('dm.draft', null);
+  saveDraft();
 }
+
+// ページ欄の数字を ±1 する（「位置No. 1234」のような文字入りなら最後の数字だけ動かす）
+function stepPage(delta) {
+  const input = $('#fPage');
+  const v = input.value;
+  const m = v.match(/(\d+)(?!.*\d)/);
+  if (!m) {
+    input.value = delta > 0 ? '1' : '';
+  } else {
+    const n = Math.max(1, parseInt(m[1], 10) + delta);
+    input.value = v.slice(0, m.index) + n + v.slice(m.index + m[1].length);
+  }
+  saveDraft();
+}
+
+// パソコン（物理キーボード）では、メモ欄の Enter で保存・Shift+Enter で改行
+const enterToSave = !isIOS && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+if (enterToSave) $('#fMemo').placeholder = '気づいたこと・引用など（Enter で保存・Shift+Enter で改行）';
+let focusPageAfterSave = false;
+
+$('#fPage').addEventListener('keydown', (e) => {
+  if (e.isComposing || e.keyCode === 229) return; // 日本語の変換中は何もしない
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    stepPage(e.key === 'ArrowUp' ? 1 : -1);
+  } else if (e.key === 'Enter') {
+    e.preventDefault(); // フォームを送信しない
+    $('#fMemo').focus();
+  }
+});
+
+document.querySelector('.page-step').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-step]');
+  if (!btn) return;
+  e.preventDefault(); // label の中なので、入力欄へのフォーカス移動を止める
+  stepPage(Number(btn.dataset.step));
+});
+
+$('#fMemo').addEventListener('keydown', (e) => {
+  if (!enterToSave || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  e.preventDefault();
+  if (!$('#fMemo').value.trim()) return; // 空のメモを Enter の押し間違いで保存しない
+  focusPageAfterSave = true;
+  $('#addForm').requestSubmit();
+  focusPageAfterSave = false;
+});
 
 function saveDraft() {
   LS.set('dm.draft', {
@@ -594,6 +641,7 @@ $('#addForm').addEventListener('submit', (e) => {
   LS.set('dm.lastTitle', title);
   resetForm();
   renderAddView();
+  if (focusPageAfterSave) { $('#fPage').focus(); $('#fPage').select(); }
   toast(configured() && navigator.onLine ? '保存しました' : '保存しました（通信できたら送信します）');
 });
 
