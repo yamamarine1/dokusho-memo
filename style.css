@@ -214,6 +214,28 @@ button.link-btn { background: none; color: var(--accent); padding: 4px 0; gap: 2
 mark { background: #f3d37a; color: #2b2620; border-radius: 3px; padding: 0 1px; }
 .empty { color: var(--muted); text-align: center; padding: 40px 0; font-size: 14px; }
 
+/* ---------- ページの写真 ---------- */
+.photo-row { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.photo-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.photo-strip:empty { display: none; }
+.memo .photo-strip { margin-top: 8px; }
+.ph { position: relative; }
+.ph-img { width: 66px; height: 88px; padding: 0; border-radius: 8px; overflow: hidden; background: var(--surface-2); }
+.ph-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ph-img small { font-size: 10.5px; color: var(--muted); }
+.ph-del {
+  position: absolute; right: -7px; top: -7px; width: 26px; height: 26px; padding: 0; border-radius: 50%;
+  background: var(--ink); color: var(--bg); font-size: 16px; line-height: 1;
+}
+.photo-found { font-size: 13px; color: var(--ink-2); margin-top: 6px; overflow-wrap: anywhere; }
+.photo-dialog { width: min(900px, calc(100vw - 16px)); padding: 12px; }
+.photo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.photo-bar .flip .i { transform: scaleX(-1); }
+.photo-view { height: calc(100dvh - 190px); overflow: auto; border-radius: 10px; background: var(--surface-2); display: flex; }
+.photo-view img { margin: auto; max-width: 100%; max-height: 100%; cursor: zoom-in; }
+.photo-view.zoom img { max-width: none; max-height: none; width: 250%; cursor: zoom-out; }
+.photo-dialog .hint { margin-top: 8px; }
+
 /* ---------- 本棚 ---------- */
 .shelf-bar { display: flex; align-items: center; gap: 8px; margin: 12px 0 14px; }
 .shelf-toggle button { padding: 5px 9px; font-size: 16px; }

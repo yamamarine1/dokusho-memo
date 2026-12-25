@@ -3,7 +3,7 @@
 // index.html と版がずれたら（古いキャッシュが混ざったとき）一度だけ読み直す。
 // 画面の部品が見つからずに途中で止まり、ボタンが効かなくなるのを防ぐ。
 // sw.js の VERSION と index.html の app-version も一緒に上げること。
-const APP_VERSION = 'v18';
+const APP_VERSION = 'v19';
 (() => {
   const meta = document.querySelector('meta[name="app-version"]');
   if (meta && meta.content === APP_VERSION) return;
@@ -27,6 +27,7 @@ const LS = {
 
 let settings = LS.get('dm.settings', { api: '', token: '' });
 let memos = LS.get('dm.memos', []);   // サーバーの内容＋未送信分を反映したもの
+let photoTexts = LS.get('dm.photoTexts', {}); // 写真 id → 読み取った文字（送信済みの写真だけが入る）
 let queue = LS.get('dm.queue', []);   // 未送信の操作 [{action, payload}]
 let bookInfo = LS.get('dm.books', {}); // タイトル → {isbn, author, publisher, pages, cover, pending, status, startedAt, finishedAt}
 let shelfMode = LS.get('dm.shelfMode', 'list'); // 本棚の表示：list / grid
@@ -80,6 +81,8 @@ function normalize(m) {
     // AI 整形の状態と元の文。更新では送らないので、届いたときだけ持つ（手元の値を空で上書きしない）
     ...(m.aiState !== undefined && { aiState: String(m.aiState) }),
     ...(m.rawMemo !== undefined && { rawMemo: String(m.rawMemo) }),
+    // ページの写真の id。変えたときだけ送る（古い一覧から直したとき、ほかの端末で足した写真を消さない）
+    ...(m.photos !== undefined && { photos: Array.isArray(m.photos) ? m.photos : String(m.photos).split(',').filter(Boolean) }),
   };
 }
 
@@ -141,9 +144,11 @@ function saveState() {
   LS.set('dm.memos', memos);
   LS.set('dm.queue', queue);
   LS.set('dm.books', bookInfo);
+  LS.set('dm.photoTexts', photoTexts); // 大きくなりうるので最後（入りきらなくても送信待ちは残る）
 }
 
 function applyLocal(op) {
+  if (op.action === 'savePhoto') return; // 写真はメモの photos に入っている
   if (op.action === 'saveBook') {
     // サーバーと同じく、送らなかった項目（読書の状態など）は残す
     const { title } = op.payload.book;
@@ -176,20 +181,42 @@ function enqueue(action, payload) {
   flush();
 }
 
+// 写真は大きいので、キューには id だけを入れ、送る直前に端末の保存場所から読む
+async function sendOp(op) {
+  if (op.action !== 'savePhoto') return api(op.action, op.payload);
+  const { id } = op.payload;
+  if (!memos.some((m) => (m.photos || []).includes(id))) return { ok: true }; // 送る前に外した・メモを消した
+  const data = await Photos.full(id);
+  if (!data) { toast('写真が端末に残っていないため、送信できませんでした'); return { ok: true }; }
+  const res = await api('savePhoto', { ...op.payload, image: data.split(',')[1] });
+  if (res.ok && !res.skipped) {
+    photoTexts[id] = res.text || '';
+    await Photos.markSent(id).catch(() => {});
+  }
+  return res;
+}
+
 async function flush() {
   if (flushing || !configured() || !navigator.onLine) { updateBadge(); return; }
   flushing = true;
+  const failedPhotos = new Set();
   try {
     while (queue.length) {
       const op = queue[0];
+      const photoId = op.action === 'savePhoto' ? op.payload.id : '';
+      if (failedPhotos.has(photoId)) break; // ひと回りした
+      // 送れなかった写真は捨てずに最後へ回し、うしろのメモを先に送る
+      const putOff = () => { queue.push(queue.shift()); saveState(); };
       let res;
       try {
-        res = await api(op.action, op.payload);
+        res = await sendOp(op);
       } catch {
+        if (photoId) putOff();
         break; // 通信できない → 次の機会に再送
       }
       if (!res.ok) {
         if (String(res.error).includes('合言葉')) { toast('合言葉が違います。設定を確認してください'); break; }
+        if (photoId) { failedPhotos.add(photoId); putOff(); toast('写真を送信できませんでした。あとで送り直します'); continue; }
         toast('保存できなかったメモがあります: ' + res.error);
       }
       queue.shift();
@@ -212,6 +239,7 @@ async function refresh(force = false) {
     const res = await api('list');
     if (!res.ok) { toast(res.error); return; }
     memos = res.memos.map(normalize);
+    photoTexts = res.photoTexts || {};
     bookInfo = Object.fromEntries((res.books || []).map((b) => [b.title, b]));
     queue.forEach(applyLocal); // まだ届いていない分を上に重ねる
     saveState();
@@ -327,9 +355,72 @@ function tagCounts() {
   return [...map.entries()].sort((a, b) => b[1] - a[1]);
 }
 
+// ---------- ページの写真（表示） ----------
+const thumbs = new Map(); // 写真 id → 小さな画像（data URL）
+const squash = (s) => String(s).replace(/\s+/g, ''); // 写真の文字は行の折り返しで切れるので、空白・改行を除いて比べる
+
+function photoSnippet(id, q) {
+  const text = squash(photoTexts[id] || '');
+  const word = squash(q);
+  const i = word ? text.toLowerCase().indexOf(word.toLowerCase()) : -1;
+  if (i < 0) return '';
+  const from = Math.max(0, i - 20);
+  const to = i + word.length + 30;
+  return (from ? '…' : '') + highlight(text.slice(from, to), word) + (to < text.length ? '…' : '');
+}
+
+function photoTile(id, removable = false) {
+  const thumb = thumbs.get(id);
+  return `<span class="ph"><button type="button" class="ph-img" data-photo="${esc(id)}" aria-label="写真を大きく見る">`
+    + (thumb ? `<img src="${thumb}" alt="">` : '<small>読込中</small>') + '</button>'
+    + (removable ? `<button type="button" class="ph-del" data-unphoto="${esc(id)}" aria-label="写真を外す">×</button>` : '') + '</span>';
+}
+
+// 端末にない写真は、1 枚ずつ順にサーバーから取る
+let photoLine = Promise.resolve();
+function fetchPhoto(id) {
+  const job = photoLine.then(async () => {
+    const kept = await Photos.full(id);
+    if (kept) return kept;
+    if (!(id in photoTexts)) throw new Error('まだ送信されていない写真です（撮った端末で開くと送信されます）');
+    if (!configured() || !navigator.onLine) throw new Error('通信できるときに表示します');
+    const res = await api('getPhoto', { id });
+    if (!res.ok) throw new Error(res.error);
+    const rec = await Photos.store(id, res.image);
+    thumbs.set(id, rec.thumb);
+    return rec.data;
+  });
+  photoLine = job.catch(() => {});
+  return job;
+}
+
+async function loadThumb(id) {
+  if (thumbs.has(id)) return;
+  const rec = await Photos.meta(id);
+  if (rec) thumbs.set(id, rec.thumb);
+  else await fetchPhoto(id);
+}
+
+// 画面に見えた写真だけ読み込む
+const photoSeen = new IntersectionObserver((entries) => entries.forEach((en) => {
+  if (!en.isIntersecting) return;
+  photoSeen.unobserve(en.target);
+  const { photo } = en.target.dataset;
+  loadThumb(photo).then(() => {
+    document.querySelectorAll(`[data-photo="${photo}"]`).forEach((el) => { el.innerHTML = `<img src="${thumbs.get(photo)}" alt="">`; });
+  }, () => { en.target.innerHTML = `<small>${photo in photoTexts ? '表示できません' : '送信待ち'}</small>`; });
+}), { rootMargin: '200px' });
+
+function watchPhotos() {
+  photoSeen.disconnect();
+  document.querySelectorAll('[data-photo]').forEach((el) => { if (!el.querySelector('img')) photoSeen.observe(el); });
+}
+
 // ---------- 描画 ----------
 function memoHTML(m, { showBook = true, q = '' } = {}) {
-  const pending = queue.some((op) => (op.payload.memo ? op.payload.memo.id : op.payload.id) === m.id);
+  const pending = queue.some((op) => (op.payload.memo ? op.payload.memo.id : op.payload.memoId || op.payload.id) === m.id);
+  const photos = m.photos || [];
+  const found = q ? photos.map((id) => photoSnippet(id, q)).find(Boolean) : '';
   return `<div class="memo" data-id="${esc(m.id)}">
     <div class="memo-meta">
       ${showBook ? `<span class="m-book">${highlight(m.title, q)}</span>` : ''}
@@ -340,6 +431,8 @@ function memoHTML(m, { showBook = true, q = '' } = {}) {
       ${m.aiState === 'done' && m.rawMemo ? '<span class="ai-mark">AI 整形</span>' : ''}
     </div>
     ${m.memo ? `<div class="memo-body">${highlight(m.memo, q)}</div>` : ''}
+    ${photos.length ? `<div class="photo-strip">${photos.map((id) => photoTile(id)).join('')}</div>` : ''}
+    ${found ? `<div class="photo-found">写真の文字：${found}</div>` : ''}
     ${m.tags.length ? `<div class="memo-tags">${m.tags.map((t) => `<span>#${highlight(t, q)}</span>`).join('')}</div>` : ''}
   </div>`;
 }
@@ -375,6 +468,7 @@ function renderAddView() {
   $('#recentList').innerHTML = recent.length
     ? recent.map((m) => memoHTML(m)).join('')
     : '<p class="empty">まだメモはありません</p>';
+  watchPhotos();
 }
 
 const SHELF_EMPTY = {
@@ -514,6 +608,7 @@ function renderBook() {
     : '<p class="empty">この本のメモはありません</p>';
   document.querySelectorAll('#view-book .sort-toggle button')
     .forEach((b) => b.classList.toggle('active', b.dataset.sort === bookSort));
+  watchPhotos();
 }
 
 function renderSearch() {
@@ -530,11 +625,12 @@ function renderSearch() {
   const hits = memos
     .filter((m) => !searchTag || m.tags.includes(searchTag))
     .filter((m) => !q || [m.title, m.memo, m.page, m.tags.join(' '), (bookInfo[m.title] || {}).author || '']
-      .join('\n').toLowerCase().includes(lq))
+      .join('\n').toLowerCase().includes(lq) || (m.photos || []).some((id) => photoSnippet(id, q)))
     .sort((a, b) => (activity(a) < activity(b) ? 1 : -1));
   $('#searchResults').innerHTML = hits.length
     ? `<p class="hint">${hits.length}件</p>` + hits.map((m) => memoHTML(m, { q })).join('')
     : '<p class="empty">見つかりませんでした</p>';
+  watchPhotos();
 }
 
 function renderAll() {
@@ -568,6 +664,7 @@ function resetForm() {
   $('#fDate').value = today();
   $('#fMemo').value = '';
   $('#fTags').value = '';
+  addPhotos.set([]);
   saveDraft();
 }
 
@@ -612,40 +709,152 @@ $('#fMemo').addEventListener('keydown', (e) => {
   if (!enterToSave || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   e.preventDefault();
-  if (!$('#fMemo').value.trim()) return; // 空のメモを Enter の押し間違いで保存しない
+  if (!$('#fMemo').value.trim() && !addPhotos.ids.length) return; // 空のメモを Enter の押し間違いで保存しない
   focusPageAfterSave = true;
   $('#addForm').requestSubmit();
   focusPageAfterSave = false;
 });
 
+// ---------- ページを撮る（記録画面と編集画面） ----------
+const MAX_PHOTOS = 10;
+
+// prefix … 部品の id の頭（f：記録、e：編集）。onChange … 写真が増減したとき
+function photoPicker(prefix, form, onChange) {
+  const strip = $(`#${prefix}Photos`);
+  const btn = $(`#${prefix}PhotoBtn`);
+  const input = $(`#${prefix}PhotoInput`);
+  const label = btn.innerHTML;
+  const submit = form.querySelector('button[type="submit"]');
+  const picker = {
+    ids: [],
+    busy: false,
+    set(ids) {
+      picker.ids = [...ids];
+      strip.innerHTML = picker.ids.map((id) => photoTile(id, true)).join('');
+      watchPhotos();
+    },
+  };
+  btn.addEventListener('click', () => {
+    if (picker.ids.length >= MAX_PHOTOS) { toast(`写真は 1 つのメモに ${MAX_PHOTOS} 枚までです`); return; }
+    input.click();
+  });
+  input.addEventListener('change', async () => {
+    const files = [...input.files];
+    input.value = ''; // 同じ写真を選び直せるように
+    const room = MAX_PHOTOS - picker.ids.length;
+    if (files.length > room) toast(`写真は 1 つのメモに ${MAX_PHOTOS} 枚までです。はじめの ${room} 枚を付けます`);
+    // 縮めている間に保存されると写真が抜けるので、保存ボタンを止めておく
+    picker.busy = true; btn.disabled = true; submit.disabled = true;
+    btn.textContent = '写真を準備中…';
+    try {
+      for (const file of files.slice(0, room)) {
+        const id = uid();
+        const rec = await Photos.add(id, file);
+        thumbs.set(id, rec.thumb);
+        picker.set([...picker.ids, id]);
+        onChange();
+      }
+    } catch (err) {
+      toast((err && err.message) || '写真を端末に保存できませんでした');
+    } finally {
+      picker.busy = false; btn.disabled = false; submit.disabled = false;
+      btn.innerHTML = label;
+    }
+  });
+  strip.addEventListener('click', (e) => {
+    const del = e.target.closest('[data-unphoto]');
+    if (!del) return;
+    picker.set(picker.ids.filter((id) => id !== del.dataset.unphoto));
+    onChange();
+  });
+  return picker;
+}
+
+const addPhotos = photoPicker('f', $('#addForm'), saveDraft);
+
+// 写真を大きく見る（メモの編集画面は開かない）
+const photoDialog = $('#photoDialog');
+let viewing = { ids: [], i: 0 };
+
+async function showPhoto(i) {
+  viewing.i = i;
+  const id = viewing.ids[i];
+  const many = viewing.ids.length > 1;
+  $('#phCount').textContent = many ? `${i + 1} / ${viewing.ids.length}` : '';
+  $('#phPrev').hidden = $('#phNext').hidden = !many;
+  $('#phPrev').disabled = i === 0;
+  $('#phNext').disabled = i === viewing.ids.length - 1;
+  $('#phView').classList.remove('zoom');
+  $('#phImg').src = thumbs.get(id) || '';
+  $('#phImg').hidden = !thumbs.has(id);
+  $('#phStatus').textContent = '読み込んでいます…';
+  const current = () => photoDialog.open && viewing.ids[viewing.i] === id;
+  try {
+    const data = await fetchPhoto(id);
+    if (!current()) return;
+    $('#phImg').src = data;
+    $('#phImg').hidden = false;
+    $('#phStatus').textContent = '写真をタップすると拡大します';
+  } catch (err) {
+    if (current()) $('#phStatus').textContent = (err && err.message) || '写真を表示できませんでした';
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const tile = e.target.closest('[data-photo]');
+  if (!tile) return;
+  e.stopPropagation();
+  viewing.ids = [...tile.closest('.photo-strip').querySelectorAll('[data-photo]')].map((el) => el.dataset.photo);
+  photoDialog.showModal();
+  showPhoto(viewing.ids.indexOf(tile.dataset.photo));
+}, true);
+$('#phPrev').addEventListener('click', () => showPhoto(viewing.i - 1));
+$('#phNext').addEventListener('click', () => showPhoto(viewing.i + 1));
+$('#phClose').addEventListener('click', () => photoDialog.close());
+$('#phImg').addEventListener('click', (e) => {
+  // タップしたところが真ん中に来るように拡大する
+  const view = $('#phView');
+  const box = e.target.getBoundingClientRect();
+  const x = (e.clientX - box.left) / box.width;
+  const y = (e.clientY - box.top) / box.height;
+  if (view.classList.toggle('zoom')) {
+    view.scrollLeft = x * e.target.offsetWidth - view.clientWidth / 2;
+    view.scrollTop = y * e.target.offsetHeight - view.clientHeight / 2;
+  }
+});
+
 function saveDraft() {
   LS.set('dm.draft', {
     title: $('#fTitle').value, date: $('#fDate').value, page: $('#fPage').value,
-    memo: $('#fMemo').value, tags: $('#fTags').value,
+    memo: $('#fMemo').value, tags: $('#fTags').value, photos: addPhotos.ids,
   });
 }
 
 $('#addForm').addEventListener('submit', (e) => {
   e.preventDefault();
+  if (addPhotos.busy) return;
+  const photos = addPhotos.ids;
   const title = $('#fTitle').value.trim();
   const memo = $('#fMemo').value.trim();
   const page = $('#fPage').value.trim();
   if (!title) { toast('タイトルを入力してください'); return; }
-  if (!memo && !page) {
+  if (!memo && !page && !photos.length) {
     toast(books().some((b) => b.title === title)
-      ? `『${title}』は本棚に入っています。メモを残すときはメモかページを入力してください`
-      : 'メモかページを入力してください（メモなしで本棚に入れるときは、ステータスを選んでください）');
+      ? `『${title}』は本棚に入っています。メモを残すときはメモ・ページ・写真のどれかを入れてください`
+      : 'メモ・ページ・写真のどれかを入れてください（メモなしで本棚に入れるときは、ステータスを選んでください）');
     return;
   }
 
   const date = $('#fDate').value || today();
+  const memoId = uid();
   enqueue('add', {
     memo: {
-      id: uid(), createdAt: new Date().toISOString(),
-      title, date, page, memo, tags: parseTags($('#fTags').value),
+      id: memoId, createdAt: new Date().toISOString(),
+      title, date, page, memo, tags: parseTags($('#fTags').value), photos,
       aiState: memo ? 'pending' : '', // PC の同期のときに AI が整える
     },
   });
+  photos.forEach((id) => enqueue('savePhoto', { id, memoId }));
   const info = bookInfo[title] || {};
   const patch = {};
   // 見つからなかった ISBN は、この本に付けて保存しておく（サーバーが毎日再検索する）
@@ -1599,6 +1808,7 @@ $('#revertBtn').addEventListener('click', () => {
 });
 const editForm = $('#editForm');
 const deleteBtn = $('#deleteBtn');
+const editPhotos = photoPicker('e', editForm, () => {});
 
 function openEdit(id) {
   const m = memos.find((x) => x.id === id);
@@ -1609,6 +1819,7 @@ function openEdit(id) {
   editForm.page.value = m.page;
   editForm.memo.value = m.memo;
   editForm.tags.value = m.tags.join(' ');
+  editPhotos.set(m.photos || []);
   reverting = false;
   $('#revertBtn').hidden = !m.rawMemo;
   deleteBtn.textContent = '削除';
@@ -1618,19 +1829,24 @@ function openEdit(id) {
 
 editForm.addEventListener('submit', (e) => {
   e.preventDefault();
+  if (editPhotos.busy) return;
   const m = memos.find((x) => x.id === editingId);
   if (!m) { editDialog.close(); return; }
   const title = editForm.title.value.trim();
   if (!title) { toast('タイトルを入力してください'); return; }
   // AI の状態と元の文は送らない（サーバーの値を残す）。「元の文に戻す」を押したときだけ送る
-  const { aiState, rawMemo, ...rest } = m;
+  const { aiState, rawMemo, photos: had = [], ...rest } = m;
+  const photos = editPhotos.ids;
+  const photosChanged = photos.join() !== had.join();
   enqueue('update', {
     memo: {
       ...rest, title, date: editForm.date.value, page: editForm.page.value.trim(),
       memo: editForm.memo.value.trim(), tags: parseTags(editForm.tags.value),
       ...(reverting && { rawMemo: '', aiState: 'reverted' }),
+      ...(photosChanged && { photos }),
     },
   });
+  photos.filter((id) => !had.includes(id)).forEach((id) => enqueue('savePhoto', { id, memoId: m.id }));
   // タイトルを直したら、本の情報（著者・表紙・読書の状態など）も新しいタイトルに引き継ぐ
   if (title !== m.title && bookInfo[m.title] && !bookInfo[title]) {
     enqueue('saveBook', { book: { ...bookInfo[m.title], title } });
@@ -1847,9 +2063,11 @@ $('#testBtn').addEventListener('click', async () => {
     $('#fPage').value = draft.page || '';
     $('#fMemo').value = draft.memo || '';
     $('#fTags').value = draft.tags || '';
+    addPhotos.set(draft.photos || []);
   }
   memos = memos.map(normalize);
   renderAll();
+  Photos.clean(new Set([...memos.flatMap((m) => m.photos || []), ...queue.map((op) => op.payload.id), ...addPhotos.ids])).catch(() => {});
 
   // 設定リンク（…#setup=DM1-…）から開かれたら、その設定を取り込んでリンクの痕跡を消す
   const fromLink = location.hash.startsWith('#setup=') ? decodeSetup(location.hash) : null;
