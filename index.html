@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="読書メモ">
-  <meta name="app-version" content="v17">
+  <meta name="app-version" content="v18">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="icon" href="icons/icon-192.png">
@@ -58,6 +58,8 @@
         <div id="fStatusField" class="field" hidden>
           <span>ステータス <small>（選ぶとメモなしでも本棚に入ります）</small></span>
           <div id="fStatus" class="seg seg-wide status-seg">
+            <button type="button" data-status="borrow">図書館で借りたい</button>
+            <button type="button" data-status="buy">本屋で買いたい</button>
             <button type="button" data-status="want">読む予定</button>
             <button type="button" data-status="reading">読書中</button>
             <button type="button" data-status="done">読了</button>
@@ -106,6 +108,7 @@
     <!-- 本棚 -->
     <section id="view-shelf" class="view">
       <div id="statusFilter" class="seg seg-wide"></div>
+      <div id="wishFilter" class="seg wish-filter" hidden></div>
       <div class="shelf-bar">
         <span id="shelfCount" class="hint"></span>
         <div id="doneSort" class="seg sort-toggle" hidden>
@@ -142,10 +145,13 @@
 
       <div class="card status-card">
         <div id="bookStatus" class="seg seg-wide status-seg">
+          <button data-status="borrow">図書館で借りたい</button>
+          <button data-status="buy">本屋で買いたい</button>
           <button data-status="want">読む予定</button>
           <button data-status="reading">読書中</button>
           <button data-status="done">読了</button>
         </div>
+        <button id="gotBtn" class="small accent" hidden>手に入れた（読む予定へ）</button>
         <div class="status-dates">
           <label id="startedField" class="field"><span>読み始めた日</span><input id="bookStarted" type="date"></label>
           <label id="finishedField" class="field"><span>読み終えた日</span><input id="bookFinished" type="date"></label>
@@ -227,9 +233,12 @@
         </span>
       </label>
       <div id="abInfo" class="book-info-line" hidden></div>
+      <p id="abKnown" class="notice" hidden></p>
       <div class="field">
         <span>ステータス</span>
         <div id="abStatus" class="seg seg-wide status-seg">
+          <button type="button" data-status="borrow">図書館で借りたい</button>
+          <button type="button" data-status="buy">本屋で買いたい</button>
           <button type="button" data-status="want">読む予定</button>
           <button type="button" data-status="reading">読書中</button>
           <button type="button" data-status="done">読了</button>
@@ -249,6 +258,8 @@
       <h2>ステータス</h2>
       <p id="sdTitle" class="sd-title"></p>
       <div id="sdOptions" class="sd-options">
+        <button type="button" data-status="borrow">図書館で借りたい</button>
+        <button type="button" data-status="buy">本屋で買いたい</button>
         <button type="button" data-status="want">読む予定</button>
         <button type="button" data-status="reading">読書中</button>
         <button type="button" data-status="done">読了</button>

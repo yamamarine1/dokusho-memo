@@ -3,7 +3,7 @@
 // index.html と版がずれたら（古いキャッシュが混ざったとき）一度だけ読み直す。
 // 画面の部品が見つからずに途中で止まり、ボタンが効かなくなるのを防ぐ。
 // sw.js の VERSION と index.html の app-version も一緒に上げること。
-const APP_VERSION = 'v17';
+const APP_VERSION = 'v18';
 (() => {
   const meta = document.querySelector('meta[name="app-version"]');
   if (meta && meta.content === APP_VERSION) return;
@@ -30,7 +30,8 @@ let memos = LS.get('dm.memos', []);   // サーバーの内容＋未送信分を
 let queue = LS.get('dm.queue', []);   // 未送信の操作 [{action, payload}]
 let bookInfo = LS.get('dm.books', {}); // タイトル → {isbn, author, publisher, pages, cover, pending, status, startedAt, finishedAt}
 let shelfMode = LS.get('dm.shelfMode', 'list'); // 本棚の表示：list / grid
-let shelfFilter = LS.get('dm.shelfFilter', 'all'); // 本棚の絞り込み：all / reading / want / done
+let shelfFilter = LS.get('dm.shelfFilter', 'all'); // 本棚の絞り込み：all / wish / want / reading / done
+let wishFilter = LS.get('dm.wishFilter', 'all'); // 「読みたい」の中の絞り込み：all / borrow / buy
 let doneSort = LS.get('dm.doneSort', 'date'); // 「読了」に絞ったときの並び：date（読了日順）/ rating（点数順）
 let pendingIsbn = '';                   // 検索で見つからなかった ISBN（次に保存する本に付ける）
 let flushing = false;
@@ -41,7 +42,9 @@ let searchTag = '';
 
 const $ = (sel) => document.querySelector(sel);
 const icon = (name) => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-const STATUS = { reading: '読書中', want: '読む予定', done: '読了' };
+const STATUS = { borrow: '図書館で借りたい', buy: '本屋で買いたい', want: '読む予定', reading: '読書中', done: '読了' };
+const STATUS_SHORT = { ...STATUS, borrow: '図書館', buy: '本屋' }; // 本棚の印（幅が狭いので短く）
+const isWish = (status) => status === 'borrow' || status === 'buy'; // 「読みたい」＝まだ手元にない本
 const configured = () => Boolean(settings.api && settings.token);
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPadOS は Mac として名乗る
@@ -270,7 +273,7 @@ function saveBookPatch(title, patch) {
 // タップでステータスを選べる印（本棚・記録画面）
 function statusPick(title, status) {
   return `<button type="button" class="status-pick" data-pick="${esc(title)}" aria-label="ステータスを変える">`
-    + `<span class="status-badge s-${STATUS[status] ? status : 'none'}">${STATUS[status] || 'ステータスを選ぶ'}<span class="caret">▾</span></span></button>`;
+    + `<span class="status-badge s-${STATUS[status] ? status : 'none'}">${STATUS_SHORT[status] || 'ステータスを選ぶ'}<span class="caret">▾</span></span></button>`;
 }
 
 // 点数（0〜100）。空なら未評価で null。0 点も点数として扱う
@@ -346,7 +349,7 @@ function renderAddView() {
   $('#bookList').innerHTML = bs.map((b) => `<option value="${esc(b.title)}">`).join('');
 
   const current = $('#fTitle').value.trim();
-  $('#recentBooks').innerHTML = bs.slice(0, 6)
+  $('#recentBooks').innerHTML = bs.filter((b) => !isWish(b.status)).slice(0, 6)
     .map((b) => `<button type="button" class="chip ${b.title === current ? 'on' : ''}" data-title="${esc(b.title)}">${esc(b.title)}</button>`)
     .join('');
 
@@ -376,15 +379,16 @@ function renderAddView() {
 
 const SHELF_EMPTY = {
   all: 'まだ本がありません。「本を追加」か、記録画面でメモを書くと並びます',
+  wish: '読みたい本はまだありません。「本を追加」で、借りたい本・買いたい本を控えておけます',
   reading: '読書中の本はありません',
   want: '読む予定の本はありません。「本を追加」で登録できます',
   done: '読み終えた本はまだありません',
 };
 
-// 本棚の並び：読書中 → 読む予定 → 読了。読了は読み終えた日の新しい順、ほかは最後に触った順
+// 本棚の並び：読書中 → 読む予定 → 読みたい → 読了。読了は読み終えた日の新しい順、ほかは最後に触った順
 // 「読了」に絞って点数順を選んだときは、点数の高い順（未評価は最後）
 function shelfSort(a, b) {
-  const rank = { reading: 0, want: 1, done: 2, '': 3 };
+  const rank = { reading: 0, want: 1, borrow: 2, buy: 2, done: 3, '': 4 };
   const key = (x) => (x.status === 'done' ? (bookInfo[x.title] || {}).finishedAt || x.lastDate : x.last);
   if (shelfFilter === 'done' && doneSort === 'rating') {
     const ra = ratingOf(a.title); const rb = ratingOf(b.title);
@@ -396,13 +400,26 @@ function shelfSort(a, b) {
 
 function renderShelf() {
   const all = books();
-  const counts = { all: all.length, reading: 0, want: 0, done: 0 };
-  all.forEach((b) => { if (counts[b.status] !== undefined) counts[b.status] += 1; });
-  $('#statusFilter').innerHTML = [['all', 'すべて'], ...Object.entries(STATUS)]
+  const counts = { all: all.length, wish: 0, borrow: 0, buy: 0, reading: 0, want: 0, done: 0 };
+  all.forEach((b) => {
+    if (counts[b.status] !== undefined) counts[b.status] += 1;
+    if (isWish(b.status)) counts.wish += 1;
+  });
+  $('#statusFilter').innerHTML = [['all', 'すべて'], ['wish', '読みたい'], ['want', STATUS.want], ['reading', STATUS.reading], ['done', STATUS.done]]
     .map(([k, label]) => `<button type="button" data-filter="${k}" class="${k === shelfFilter ? 'active' : ''}">${label}<span class="n">${counts[k]}</span></button>`)
     .join('');
 
-  const bs = all.filter((b) => shelfFilter === 'all' || b.status === shelfFilter).sort(shelfSort);
+  $('#wishFilter').hidden = shelfFilter !== 'wish';
+  $('#wishFilter').innerHTML = [['all', 'すべて', counts.wish], ['borrow', '図書館で借りる', counts.borrow], ['buy', '本屋で買う', counts.buy]]
+    .map(([k, label, n]) => `<button type="button" data-wish="${k}" class="${k === wishFilter ? 'active' : ''}">${label}<span class="n">${n}</span></button>`)
+    .join('');
+
+  const shown = (b) => {
+    if (shelfFilter === 'all') return true;
+    if (shelfFilter === 'wish') return isWish(b.status) && (wishFilter === 'all' || b.status === wishFilter);
+    return b.status === shelfFilter;
+  };
+  const bs = all.filter(shown).sort(shelfSort);
   $('#shelfCount').textContent = bs.length ? `${bs.length}冊` : '';
   $('#doneSort').hidden = shelfFilter !== 'done' || bs.length < 2;
   document.querySelectorAll('#doneSort button')
@@ -446,6 +463,7 @@ function renderShelf() {
           <div class="book-sub">${statusPick(b.title, b.status)}${b.status === 'done' ? ratingBadge(b.title) : ''}<span>${sub}</span></div>
           ${b.status === 'reading' ? progressHTML(pct) : ''}
         </div>
+        ${isWish(b.status) ? `<button type="button" class="small accent" data-got="${esc(b.title)}">手に入れた</button>` : ''}
         <span class="book-count">${b.count ? `${b.count}件` : ''}</span>
       </div>`;
   }).join('');
@@ -469,6 +487,7 @@ function renderBook() {
   const status = b ? b.status : statusOf(currentBook, 0);
   document.querySelectorAll('#bookStatus button')
     .forEach((btn) => btn.classList.toggle('active', btn.dataset.status === status));
+  $('#gotBtn').hidden = !isWish(status);
   $('#bookStarted').value = info.startedAt || '';
   $('#bookFinished').value = info.finishedAt || '';
   $('#startedField').hidden = status !== 'reading' && status !== 'done';
@@ -632,7 +651,7 @@ $('#addForm').addEventListener('submit', (e) => {
   // 見つからなかった ISBN は、この本に付けて保存しておく（サーバーが毎日再検索する）
   if (pendingIsbn && !info.isbn) Object.assign(patch, { isbn: pendingIsbn, pending: 'true' });
   // メモを書いたら「読書中」にする（読了の本に書き足したときはそのまま）
-  if (!STATUS[info.status] || info.status === 'want') {
+  if (!STATUS[info.status] || info.status === 'want' || isWish(info.status)) {
     const first = books().find((b) => b.title === title);
     Object.assign(patch, { status: 'reading', startedAt: info.startedAt || (first && first.firstDate) || date });
   }
@@ -1257,6 +1276,21 @@ $('#statusFilter').addEventListener('click', (e) => {
   renderShelf();
 });
 
+$('#wishFilter').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-wish]');
+  if (!btn) return;
+  wishFilter = btn.dataset.wish;
+  LS.set('dm.wishFilter', wishFilter);
+  renderShelf();
+});
+
+// 読みたい本を手に入れたら「読む予定」に移す
+function gotBook(title) {
+  saveBookPatch(title, statusPatch(title, 'want'));
+  toast(`『${title}』を「${STATUS.want}」に移しました`);
+}
+$('#gotBtn').addEventListener('click', () => gotBook(currentBook));
+
 // ---------- 読書の状態（本の詳細） ----------
 // 状態を変えたら、開始日・読了日が空なら自動で入れる（あとから日付欄で直せる）
 function statusPatch(title, status) {
@@ -1429,11 +1463,17 @@ function renderAddBook() {
   $('#abInfo').innerHTML = meta
     ? (abBook.cover ? `<img src="${esc(abBook.cover)}" alt="" referrerpolicy="no-referrer">` : '') + `<span>${esc(meta)}</span>`
     : '';
+  // もう本棚にある本なら知らせる（同じ本を買ったり借りたりしないように）
+  const known = books().find((b) => b.title === $('#abTitle').value.trim());
+  $('#abKnown').hidden = !known || !known.status;
+  if (known && known.status) $('#abKnown').textContent = `この本はもう本棚にあります（${STATUS[known.status]}）。追加すると、下で選んだステータスに変わります`;
 }
+$('#abTitle').addEventListener('input', renderAddBook);
 
 $('#addBookBtn').addEventListener('click', () => {
   abBook = null;
-  abStatus = shelfFilter === 'reading' || shelfFilter === 'done' ? shelfFilter : 'want';
+  if (shelfFilter === 'wish') abStatus = isWish(wishFilter) ? wishFilter : 'buy';
+  else abStatus = shelfFilter === 'reading' || shelfFilter === 'done' ? shelfFilter : 'want';
   $('#abTitle').value = '';
   renderAddBook();
   addBookDialog.showModal();
@@ -1513,6 +1553,8 @@ $('#sdOptions').addEventListener('click', (e) => {
 $('#sdCancel').addEventListener('click', () => statusDialog.close());
 
 $('#shelfList').addEventListener('click', (e) => {
+  const got = e.target.closest('[data-got]');
+  if (got) { gotBook(got.dataset.got); return; }
   const el = e.target.closest('[data-title]');
   if (el) openBook(el.dataset.title);
 });

@@ -12,6 +12,8 @@
   --danger: #b8402f;
   --ok: #2f7d55;
   --ok-bg: #e8f3ec;
+  --wish: #7a5a94;
+  --wish-soft: rgba(122, 90, 148, .13);
   --want: #4d6a8a;
   --want-soft: rgba(77, 106, 138, .12);
   --done: #2f7d55;
@@ -39,6 +41,8 @@
     --danger: #e57565;
     --ok: #66c792;
     --ok-bg: #1f2d25;
+    --wish: #c3a3dd;
+    --wish-soft: rgba(195, 163, 221, .15);
     --want: #8fb0d4;
     --want-soft: rgba(143, 176, 212, .14);
     --done: #66c792;
@@ -179,6 +183,11 @@ button.link-btn { background: none; color: var(--accent); padding: 4px 0; gap: 2
 .seg button.active { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
 .seg-wide { display: flex; width: 100%; }
 .seg-wide button { flex: 1; padding: 8px 6px; }
+.status-seg { flex-wrap: wrap; }
+.status-seg button { flex: 1 1 28%; }
+.status-seg button[data-status="borrow"], .status-seg button[data-status="buy"] { flex-basis: 45%; }
+#statusFilter button { padding: 8px 2px; font-size: 12.5px; gap: 2px; }
+.wish-filter { margin-top: 8px; }
 .seg button .n { font-size: 11px; color: var(--muted); font-weight: 400; margin-left: 2px; }
 
 .section-title {
@@ -228,6 +237,7 @@ mark { background: #f3d37a; color: #2b2620; border-radius: 3px; padding: 0 1px; 
   padding: 4px 8px; border-radius: 999px; letter-spacing: .04em; white-space: nowrap;
 }
 .s-reading { background: var(--accent-soft); color: var(--accent); }
+.s-borrow, .s-buy { background: var(--wish-soft); color: var(--wish); }
 .s-want { background: var(--want-soft); color: var(--want); }
 .s-done { background: var(--done-soft); color: var(--done); }
 .s-none { background: var(--surface-2); color: var(--muted); }
@@ -241,6 +251,7 @@ mark { background: #f3d37a; color: #2b2620; border-radius: 3px; padding: 0 1px; 
 .sd-title { margin: 0; font-family: var(--serif); font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
 .sd-options { display: flex; flex-direction: column; gap: 8px; }
 .sd-options button { padding: 13px; font-size: 16px; text-align: center; }
+.sd-options button.active:is([data-status="borrow"], [data-status="buy"]) { background: var(--wish-soft); color: var(--wish); font-weight: 600; }
 .sd-options button.active[data-status="want"] { background: var(--want-soft); color: var(--want); font-weight: 600; }
 .sd-options button.active[data-status="reading"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .sd-options button.active[data-status="done"] { background: var(--done-soft); color: var(--done); font-weight: 600; }
@@ -283,6 +294,7 @@ mark { background: #f3d37a; color: #2b2620; border-radius: 3px; padding: 0 1px; 
 .cover-preview { display: block; width: 160px; height: 240px; margin: 4px auto; border-radius: 3px 7px 7px 3px; box-shadow: var(--shadow-cover); object-fit: cover; }
 
 .status-card { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
+.status-seg button.active:is([data-status="borrow"], [data-status="buy"]) { color: var(--wish); }
 .status-seg button.active[data-status="want"] { color: var(--want); }
 .status-seg button.active[data-status="reading"] { color: var(--accent); }
 .status-seg button.active[data-status="done"] { color: var(--done); }
