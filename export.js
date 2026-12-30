@@ -16,6 +16,8 @@ function buildExport(memos, { bookInfo, photoTexts, instruction }) {
     if (!Number.isNaN(n)) return n;
     return m.page ? Number.MAX_SAFE_INTEGER - 1 : Number.MAX_SAFE_INTEGER;
   };
+  // 「史 上」「論（下）」のような巻は 上→中→下 の順（文字の順だと「下」が先になる）
+  const volume = (title) => title.replace(/([\s（(])([上中下])(?=巻?[）)]?$)/, (_, sep, v) => sep + ('上中下'.indexOf(v) + 1));
   const byBook = new Map();
   for (const m of memos) byBook.set(m.title, [...(byBook.get(m.title) || []), m]);
 
@@ -29,7 +31,7 @@ function buildExport(memos, { bookInfo, photoTexts, instruction }) {
     return `- ${lines.join('\n  ')}`;
   };
 
-  const sections = [...byBook.keys()].sort((a, b) => a.localeCompare(b, 'ja', { numeric: true })).map((title) => {
+  const sections = [...byBook.keys()].sort((a, b) => volume(a).localeCompare(volume(b), 'ja', { numeric: true })).map((title) => {
     const { author } = bookInfo[title] || {};
     const list = byBook.get(title).sort((a, b) => rank(a) - rank(b) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     return `# ${title}${author ? `（${author}）` : ''}\n\n${list.map(item).join('\n')}`;

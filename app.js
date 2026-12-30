@@ -1807,6 +1807,7 @@ let exportMemos = [];
 function exportStatus(msg) {
   $('#exStatus').textContent = msg;
   $('#exStatus').hidden = !msg;
+  if (msg) $('#exStatus').scrollIntoView({ block: 'nearest' });
 }
 
 function countExport() {
@@ -1839,7 +1840,7 @@ $('#exportBtn').addEventListener('click', openExport);
 $('#exClose').addEventListener('click', () => exportDialog.close());
 $('#exPrompts').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-prompt]');
-  if (!btn) return;
+  if (!btn || btn.classList.contains('on')) return; // 同じ指示の押し直しで、手直しした中身を消さない
   exportPrompt = btn.dataset.prompt;
   LS.set('dm.exportPrompt', exportPrompt);
   renderExport();
