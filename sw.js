@@ -1,12 +1,13 @@
 // オフラインでもアプリを開けるよう、画面のファイルだけをキャッシュする。
 // ファイルを更新したら VERSION を上げること。
-const VERSION = 'v19';
+const VERSION = 'v20';
 const CACHE = `dokusho-memo-${VERSION}`;
 const SHELL = [
   './',
   'index.html',
   'style.css',
   'photos.js',
+  'export.js',
   'app.js',
   'manifest.webmanifest',
   'icons/icon-180.png',

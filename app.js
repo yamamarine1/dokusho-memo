@@ -3,7 +3,7 @@
 // index.html と版がずれたら（古いキャッシュが混ざったとき）一度だけ読み直す。
 // 画面の部品が見つからずに途中で止まり、ボタンが効かなくなるのを防ぐ。
 // sw.js の VERSION と index.html の app-version も一緒に上げること。
-const APP_VERSION = 'v19';
+const APP_VERSION = 'v20';
 (() => {
   const meta = document.querySelector('meta[name="app-version"]');
   if (meta && meta.content === APP_VERSION) return;
@@ -40,6 +40,8 @@ let lastRefresh = 0;
 let currentBook = '';
 let bookSort = 'page';
 let searchTag = '';
+let selecting = false;                  // 書き出すメモを選んでいる間
+const selected = new Set();             // 選んだメモの id
 
 const $ = (sel) => document.querySelector(sel);
 const icon = (name) => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -417,12 +419,13 @@ function watchPhotos() {
 }
 
 // ---------- 描画 ----------
-function memoHTML(m, { showBook = true, q = '' } = {}) {
+function memoHTML(m, { showBook = true, q = '', selectable = false } = {}) {
   const pending = queue.some((op) => (op.payload.memo ? op.payload.memo.id : op.payload.memoId || op.payload.id) === m.id);
   const photos = m.photos || [];
   const found = q ? photos.map((id) => photoSnippet(id, q)).find(Boolean) : '';
   return `<div class="memo" data-id="${esc(m.id)}">
     <div class="memo-meta">
+      ${selectable && selecting ? `<input type="checkbox" class="memo-check" aria-label="このメモを選ぶ" ${selected.has(m.id) ? 'checked' : ''}>` : ''}
       ${showBook ? `<span class="m-book">${highlight(m.title, q)}</span>` : ''}
       ${m.page ? `<span class="m-page">p.${esc(m.page)}</span>` : ''}
       <span>${esc(m.date)}</span>
@@ -604,11 +607,13 @@ function renderBook() {
     ? (a, b) => pageNum(a) - pageNum(b) || (a.date < b.date ? -1 : 1)
     : (a, b) => (a.date === b.date ? (activity(a) < activity(b) ? 1 : -1) : (a.date < b.date ? 1 : -1)));
   $('#bookMemos').innerHTML = list.length
-    ? list.map((m) => memoHTML(m, { showBook: false })).join('')
+    ? list.map((m) => memoHTML(m, { showBook: false, selectable: true })).join('')
     : '<p class="empty">この本のメモはありません</p>';
   document.querySelectorAll('#view-book .sort-toggle button')
     .forEach((b) => b.classList.toggle('active', b.dataset.sort === bookSort));
+  $('#bookSelectBtn').hidden = selecting || !list.length;
   watchPhotos();
+  updateSelectBar();
 }
 
 function renderSearch() {
@@ -619,6 +624,7 @@ function renderSearch() {
   const q = $('#searchInput').value.trim();
   if (!q && !searchTag) {
     $('#searchResults').innerHTML = '<p class="empty">キーワードを入力するか、タグを選んでください</p>';
+    updateSelectBar();
     return;
   }
   const lq = q.toLowerCase();
@@ -628,9 +634,11 @@ function renderSearch() {
       .join('\n').toLowerCase().includes(lq) || (m.photos || []).some((id) => photoSnippet(id, q)))
     .sort((a, b) => (activity(a) < activity(b) ? 1 : -1));
   $('#searchResults').innerHTML = hits.length
-    ? `<p class="hint">${hits.length}件</p>` + hits.map((m) => memoHTML(m, { q })).join('')
+    ? `<div class="result-head"><p class="hint">${hits.length}件</p>${selecting ? '' : '<button type="button" class="small accent" data-select-start>選択</button>'}</div>`
+      + hits.map((m) => memoHTML(m, { q, selectable: true })).join('')
     : '<p class="empty">見つかりませんでした</p>';
   watchPhotos();
+  updateSelectBar();
 }
 
 function renderAll() {
@@ -649,6 +657,7 @@ function showView(name) {
   const tab = name === 'book' ? 'shelf' : name;
   document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.view === tab));
   $('#viewTitle').textContent = VIEW_TITLES[name];
+  updateSelectBar();
   window.scrollTo(0, 0);
 }
 
@@ -1732,7 +1741,149 @@ $('#addBookForm').addEventListener('submit', (e) => {
 // ---------- 一覧のタップ → 編集 ----------
 document.addEventListener('click', (e) => {
   const memoEl = e.target.closest('.memo[data-id]');
-  if (memoEl) openEdit(memoEl.dataset.id);
+  if (!memoEl) return;
+  if (selecting && memoEl.closest('#view-book, #view-search')) toggleSelect(memoEl);
+  else openEdit(memoEl.dataset.id);
+});
+
+// ---------- メモを選んで書き出す（AI に渡す） ----------
+// 選んでいる間にほかの端末で消されたメモは除く
+function selectedMemos() {
+  return memos.filter((m) => selected.has(m.id));
+}
+
+function shownMemos() {
+  return [...document.querySelectorAll('#view-book.active .memo[data-id], #view-search.active .memo[data-id]')];
+}
+
+function updateSelectBar() {
+  const onAdd = $('#view-add').classList.contains('active'); // 記録画面では保存ボタンの邪魔をしない
+  const show = selecting && !onAdd;
+  $('#selectBar').hidden = !show;
+  document.body.classList.toggle('selecting', show);
+  if (!show) return;
+  const n = selectedMemos().length;
+  $('#exportBtn').textContent = n ? `${n}件を書き出す` : 'メモを選んでください';
+  $('#exportBtn').disabled = !n;
+  const shown = shownMemos();
+  $('#selectAllBtn').hidden = !shown.length;
+  $('#selectAllBtn').textContent = shown.every((el) => selected.has(el.dataset.id)) ? 'すべて外す' : 'すべて選択';
+}
+
+function toggleSelect(memoEl) {
+  const { id } = memoEl.dataset;
+  if (!selected.delete(id)) selected.add(id);
+  memoEl.querySelector('.memo-check').checked = selected.has(id);
+  updateSelectBar();
+}
+
+function setSelecting(on) {
+  selecting = on;
+  if (!on) selected.clear();
+  renderBook();
+  renderSearch();
+  updateSelectBar();
+}
+
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-select-start]')) setSelecting(true);
+});
+$('#selectCancel').addEventListener('click', () => setSelecting(false));
+$('#selectAllBtn').addEventListener('click', () => {
+  const shown = shownMemos();
+  const all = shown.every((el) => selected.has(el.dataset.id));
+  shown.forEach((el) => {
+    if (all) selected.delete(el.dataset.id); else selected.add(el.dataset.id);
+    el.querySelector('.memo-check').checked = !all;
+  });
+  updateSelectBar();
+});
+
+const exportDialog = $('#exportDialog');
+let exportPrompt = LS.get('dm.exportPrompt', 'summary');
+let exportMemos = [];
+
+// 案内はダイアログの中に出す（トーストはダイアログの裏に隠れる）
+function exportStatus(msg) {
+  $('#exStatus').textContent = msg;
+  $('#exStatus').hidden = !msg;
+}
+
+function countExport() {
+  $('#exCount').textContent = `（メモ${exportMemos.length}件・${$('#exText').value.length}文字）`;
+}
+
+function renderExport() {
+  const chosen = EXPORT_PROMPTS.find((p) => p.key === exportPrompt) || EXPORT_PROMPTS[0];
+  $('#exPrompts').innerHTML = EXPORT_PROMPTS
+    .map((p) => `<button type="button" class="chip ${p === chosen ? 'on' : ''}" data-prompt="${p.key}" aria-pressed="${p === chosen}">${p.label}</button>`)
+    .join('');
+  const custom = chosen.key === 'custom';
+  $('#exCustomField').hidden = !custom;
+  $('#exText').value = buildExport(exportMemos, { bookInfo, photoTexts, instruction: custom ? $('#exCustom').value : chosen.text });
+  exportStatus('');
+  countExport();
+}
+
+function openExport() {
+  exportMemos = selectedMemos();
+  if (!exportMemos.length) return;
+  $('#exCustom').value = LS.get('dm.exportCustom', '');
+  $('#exShare').hidden = !navigator.share;
+  renderExport();
+  exportDialog.showModal();
+  $('#exText').scrollTop = 0;
+}
+
+$('#exportBtn').addEventListener('click', openExport);
+$('#exClose').addEventListener('click', () => exportDialog.close());
+$('#exPrompts').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-prompt]');
+  if (!btn) return;
+  exportPrompt = btn.dataset.prompt;
+  LS.set('dm.exportPrompt', exportPrompt);
+  renderExport();
+});
+$('#exCustom').addEventListener('input', () => {
+  LS.set('dm.exportCustom', $('#exCustom').value);
+  renderExport();
+});
+$('#exText').addEventListener('input', () => { exportStatus(''); countExport(); });
+
+$('#exCopy').addEventListener('click', async () => {
+  const area = $('#exText');
+  try {
+    await navigator.clipboard.writeText(area.value);
+    exportStatus('✓ コピーしました。AI のアプリに貼り付けてください');
+  } catch {
+    area.focus();
+    area.setSelectionRange(0, area.value.length);
+    exportStatus('自動でコピーできませんでした。選択された文章を手動でコピーしてください');
+  }
+});
+
+async function shareExport(data) {
+  try {
+    await navigator.share(data);
+  } catch (err) {
+    if (err.name !== 'AbortError') exportStatus('共有できませんでした。「コピー」を使ってください');
+  }
+}
+$('#exShare').addEventListener('click', () => shareExport({ text: $('#exText').value }));
+
+$('#exSave').addEventListener('click', () => {
+  const file = new File([$('#exText').value], `読書メモ_${today()}.md`, { type: 'text/plain' });
+  // iPhone のホーム画面アプリはダウンロードが不安定なので、共有画面の「"ファイル"に保存」を使う
+  if (isIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
+    shareExport({ files: [file] });
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  exportStatus(`${file.name} を保存しました`);
 });
 
 // ---------- ステータスを選ぶ（本棚・記録画面の印をタップ） ----------

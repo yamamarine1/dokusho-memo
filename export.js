@@ -21,7 +21,8 @@ function buildExport(memos, { bookInfo, photoTexts, instruction }) {
 
   const item = (m) => {
     const page = m.page && (/^\d/.test(m.page) ? `p.${m.page}` : m.page);
-    const head = [page, m.date && `（${m.date}）`, m.tags.map((t) => `#${t}`).join(' ')].filter(Boolean).join('');
+    const tags = m.tags.map((t) => `#${t}`).join(' ');
+    const head = [page, m.date && `（${m.date}）`, tags && page && !m.date ? ` ${tags}` : tags].filter(Boolean).join('');
     const photos = (m.photos || []).map((id) => (String(photoTexts[id] || '').trim()
       ? `[写真の文字] ${String(photoTexts[id]).trim()}` : '[写真あり・文字なし]'));
     const lines = [head, m.memo.trim(), ...photos].filter(Boolean).join('\n').split(/\r?\n/);

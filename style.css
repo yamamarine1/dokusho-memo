@@ -214,6 +214,20 @@ button.link-btn { background: none; color: var(--accent); padding: 4px 0; gap: 2
 mark { background: #f3d37a; color: #2b2620; border-radius: 3px; padding: 0 1px; }
 .empty { color: var(--muted); text-align: center; padding: 40px 0; font-size: 14px; }
 
+/* ---------- メモを選んで書き出す ---------- */
+input.memo-check { -webkit-appearance: auto; appearance: auto; width: 20px; height: 20px; margin: 0; padding: 0; flex: none; align-self: center; accent-color: var(--accent); }
+.memo:has(.memo-check:checked) { box-shadow: 0 0 0 2px var(--accent); }
+.result-head { display: flex; align-items: center; justify-content: space-between; }
+.select-bar {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(68px + var(--safe-b)); z-index: 6;
+  width: min(560px, calc(100vw - 24px)); padding: 10px 12px;
+  display: flex; align-items: center; gap: 8px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 6px 24px rgba(0, 0, 0, .18);
+}
+button.small.primary { letter-spacing: 0; }
+body.selecting main { padding-bottom: calc(160px + var(--safe-b)); }
+body.selecting .toast { bottom: calc(136px + var(--safe-b)); }
+
 /* ---------- ページの写真 ---------- */
 .photo-row { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .photo-strip { display: flex; flex-wrap: wrap; gap: 8px; }

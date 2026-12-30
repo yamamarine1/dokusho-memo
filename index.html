@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="読書メモ">
-  <meta name="app-version" content="v19">
+  <meta name="app-version" content="v20">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="icon" href="icons/icon-192.png">
@@ -182,6 +182,7 @@
           <button data-sort="page" class="active">ページ順</button>
           <button data-sort="date">日付順</button>
         </div>
+        <button type="button" id="bookSelectBtn" class="small accent" data-select-start>選択</button>
       </div>
       <div id="bookMemos" class="memo-list"></div>
     </section>
@@ -196,6 +197,14 @@
       <div id="searchResults" class="memo-list"></div>
     </section>
   </main>
+
+  <!-- メモを選んでいる間だけ出す -->
+  <div id="selectBar" class="select-bar" hidden>
+    <button type="button" id="selectAllBtn" class="small">すべて選択</button>
+    <span class="spacer"></span>
+    <button type="button" id="selectCancel" class="small">やめる</button>
+    <button type="button" id="exportBtn" class="small primary"></button>
+  </div>
 
   <nav class="tabbar">
     <button data-view="add" class="active"><svg class="i"><use href="#i-pen"/></svg>記録</button>
@@ -277,6 +286,30 @@
       <div class="dialog-actions">
         <span class="spacer"></span>
         <button type="button" id="sdCancel">キャンセル</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 選んだメモを書き出す（AI に渡す） -->
+  <dialog id="exportDialog">
+    <div class="form">
+      <h2>メモを書き出す</h2>
+      <div class="field">
+        <span>AI への指示</span>
+        <div id="exPrompts" class="chips"></div>
+      </div>
+      <label id="exCustomField" class="field" hidden><span>指示の文</span>
+        <textarea id="exCustom" rows="3" placeholder="例 高校生に紹介する文章にしてください"></textarea></label>
+      <label class="field"><span>書き出す中身 <small id="exCount"></small></span>
+        <textarea id="exText" rows="10"></textarea></label>
+      <p class="hint">ここで直接直せます（元のメモは変わりません）。指示を変えると作り直します</p>
+      <p id="exStatus" class="notice" role="status" hidden></p>
+      <button type="button" id="exCopy" class="primary">コピー</button>
+      <div class="dialog-actions">
+        <button type="button" id="exShare">共有</button>
+        <button type="button" id="exSave">ファイルに保存</button>
+        <span class="spacer"></span>
+        <button type="button" id="exClose">閉じる</button>
       </div>
     </div>
   </dialog>
@@ -423,6 +456,7 @@
   <div id="toast" class="toast" hidden></div>
 
   <script src="photos.js"></script>
+  <script src="export.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
